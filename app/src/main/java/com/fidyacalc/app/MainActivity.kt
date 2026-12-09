@@ -2,6 +2,7 @@ package com.fidyacalc.app
 
 import android.annotation.SuppressLint
 import android.app.AlertDialog
+import android.content.ClipData
 import android.content.ContentValues
 import android.content.Intent
 import android.net.Uri
@@ -43,6 +44,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color as ComposeColor
 import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.viewinterop.AndroidView
+import androidx.core.content.FileProvider
 import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
@@ -100,9 +102,9 @@ class MainActivity : ComponentActivity() {
         webView = wv
         // صفحہ تب لوڈ کریں جب WebView کا اصل سائز بن چکا ہو۔ HTML کے پاپ اپس اسکرین کی اونچائی (vh)
         // پر بنے ہیں؛ سائز صفر ہونے کی حالت میں لوڈ ہو تو وہ سکڑ کر ایک پٹی رہ جاتے ہیں۔
-        if (savedInstanceState == null) {
-            wv.doOnLayout { wv.loadUrl(START_URL) }
-        }
+        // ہمیشہ لوڈ کریں: اگر اینڈرائیڈ پس منظر میں ایپ بند کر دے اور واپسی پر دوبارہ بنائے
+        // (savedInstanceState خالی نہ ہو) تو نیا WebView خالی رہتا تھا اور سفید اسکرین آتی تھی
+        wv.doOnLayout { wv.loadUrl(START_URL) }
 
         setContent {
             // سسٹم بیک: HTML کی اپنی ہسٹری (رپورٹ/ہسٹری بند کرنا، ایگزٹ) ویسے ہی چلتی ہے
@@ -301,12 +303,18 @@ class MainActivity : ComponentActivity() {
                 val arr = JSONArray(json)
                 val uris = ArrayList<Uri>()
                 var firstMime = "application/octet-stream"
+                // شیئر کی فائلیں صرف عارضی (cache) میں رہتی ہیں، Downloads میں محفوظ نہیں ہوتیں
+                val shareDir = File(cacheDir, "share")
+                shareDir.deleteRecursively()
+                shareDir.mkdirs()
                 for (i in 0 until arr.length()) {
                     val o = arr.getJSONObject(i)
                     val name = safeName(o.optString("name", "file"))
                     val mime = o.optString("type").ifEmpty { "application/octet-stream" }
                     val bytes = Base64.decode(o.getString("data"), Base64.DEFAULT)
-                    val uri = saveToDownloads(name, mime, bytes)
+                    val f = File(shareDir, name)
+                    f.writeBytes(bytes)
+                    val uri = FileProvider.getUriForFile(this@MainActivity, "$packageName.fileprovider", f)
                     if (uri != null) {
                         if (uris.isEmpty()) firstMime = mime
                         uris.add(uri)
@@ -315,8 +323,6 @@ class MainActivity : ComponentActivity() {
                 runOnUiThread {
                     if (uris.isEmpty()) {
                         Toast.makeText(this@MainActivity, "شیئر ممکن نہیں", Toast.LENGTH_LONG).show()
-                    } else if (Build.VERSION.SDK_INT < 29) {
-                        Toast.makeText(this@MainActivity, "فائل محفوظ ہو گئی، اب فائل مینیجر سے شیئر کریں", Toast.LENGTH_LONG).show()
                     } else {
                         val send = if (uris.size == 1) {
                             Intent(Intent.ACTION_SEND).apply {
@@ -331,6 +337,9 @@ class MainActivity : ComponentActivity() {
                         }
                         if (text.isNotBlank()) send.putExtra(Intent.EXTRA_TEXT, text)
                         send.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                        val clip = ClipData.newRawUri("", uris[0])
+                        for (i in 1 until uris.size) clip.addItem(ClipData.Item(uris[i]))
+                        send.clipData = clip
                         startActivity(Intent.createChooser(send, "شیئر کریں"))
                     }
                 }
