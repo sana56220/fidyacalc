@@ -25,5 +25,16 @@
             </intent-filter>
         </activity>
 
+        <!-- شیئر کے لیے عارضی فائل دینے والا (Downloads میں کچھ محفوظ نہیں ہوتا) -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
     </application>
 </manifest>
