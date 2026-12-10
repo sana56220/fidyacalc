@@ -1,6 +1,6 @@
 name: Build & Release APK
 
-# خودکار: main پر ہر کمٹ پر Debug APK بنتی ہے اور GitHub Release میں اپلوڈ ہوتی ہے۔
+# خودکار: main پر ہر کمٹ پر Release APK بنتی ہے اور GitHub Release میں اپلوڈ ہوتی ہے۔
 # مینول: Actions ٹیب > "Build & Release APK" > Run workflow سے بھی چل سکتی ہے۔
 on:
   workflow_dispatch:
@@ -511,10 +511,22 @@ jobs:
                 '        vectorDrawables { useSupportLibrary = true }',
                 '    }',
                 '',
+                '    signingConfigs {',
+                '        getByName("debug") {',
+                '            storeFile = file(System.getProperty("user.home") + "/.android/debug.keystore")',
+                '            storePassword = "android"',
+                '            keyAlias = "androiddebugkey"',
+                '            keyPassword = "android"',
+                '        }',
+                '    }',
+                '',
                 '    buildTypes {',
                 '        release {',
-                '            isMinifyEnabled = true',
-                '            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))',
+                '            // اصل (Release) ایپ: تیز، debuggable نہیں؛ minify بند تاکہ کچھ خراب نہ ہو',
+                '            isMinifyEnabled = false',
+                '            isDebuggable = false',
+                '            // وہی مستقل کلید — پرانی انسٹال شدہ ایپ پر اپڈیٹ ہو سکے',
+                '            signingConfig = signingConfigs.getByName("debug")',
                 '        }',
                 '    }',
                 '    compileOptions {',
@@ -566,39 +578,96 @@ jobs:
           ls -la . 
           cat settings.gradle.kts build.gradle.kts
 
-      # مستقل debug keystore (Secret سے) تاکہ ہر بلڈ کا سگنیچر ایک جیسا رہے اور
-      # اپڈیٹ انسٹال ہو سکے۔ Secret نہ ہو تو یہ اسٹیپ خاموشی سے چھوڑ دیا جاتا ہے۔
-      - name: Restore persistent debug keystore
-        env:
-          DEBUG_KEYSTORE_BASE64: ${{ secrets.DEBUG_KEYSTORE_BASE64 }}
+      # مستقل کلید: یہ کلید ورک فلو کے اندر ہی موجود ہے، کسی Secret کی ضرورت نہیں۔
+      # ہر repo اور ہر build میں ایک ہی کلید لگتی ہے، اس لیے ایپ پرانی ایپ پر اپڈیٹ ہو جاتی ہے۔
+      # (alias=androiddebugkey، password=android)
+      - name: Install persistent signing key
         run: |
-          if [ -n "$DEBUG_KEYSTORE_BASE64" ]; then
-            mkdir -p ~/.android
-            echo "$DEBUG_KEYSTORE_BASE64" | base64 -d > ~/.android/debug.keystore
-            echo "✅ مستقل debug keystore بحال کر دی گئی"
-          else
-            echo "ℹ️ Secret موجود نہیں — نئی خودکار (عارضی) کلید استعمال ہوگی"
-          fi
+          mkdir -p ~/.android
+          echo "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" | base64 -d > ~/.android/debug.keystore
+          keytool -list -keystore ~/.android/debug.keystore -storepass android -alias androiddebugkey
+          echo "متوقع SHA-256: D7:7C:C9:44:9D:0C:32:01:F5:C2:FC:8F:60:36:72:4C:E2:0D:19:EA:68:CA:6B:BA:86:6A:7C:48:6F:AD:2D:56"
 
-      - name: Build Debug APK
-        run: gradle assembleDebug
+      - name: Build Release APK
+        run: gradle assembleRelease
 
+      # APK کا نام: ایپ کا نام + ورژن، مثلاً  MyApp-v1.12.apk
+      # ایپ کا نام AndroidManifest کے android:label سے آتا ہے (strings.xml کا @string بھی چلتا ہے)،
+      # نہ ملے یا اردو وغیرہ ہو تو repo کا نام استعمال ہوتا ہے۔
+      # ہر ریلیز کا نام الگ ہوتا ہے، اس لیے ڈاؤن لوڈ پر "فائل پہلے سے موجود ہے" نہیں آتا۔
       - name: Locate APK
         id: locate_apk
+        env:
+          VERSION_NAME: ${{ steps.version.outputs.version_name }}
         run: |
-          APK_PATH=$(find . -path "*/build/outputs/apk/debug/*.apk" -not -path "*/build/intermediates/*" | head -n 1)
+          APK_PATH=$(find . -path "*/build/outputs/apk/release/*.apk" -not -path "*/build/intermediates/*" | head -n 1)
           if [ -z "$APK_PATH" ]; then
-            echo "❌ کوئی Debug APK نہیں ملی"
+            echo "❌ کوئی Release APK نہیں ملی"
             exit 1
           fi
-          echo "apk_path=$APK_PATH" >> "$GITHUB_OUTPUT"
-          echo "ملی APK: $APK_PATH"
+
+          cat > /tmp/app_name.py <<'PYEOF'
+          import glob, os, re, html
+
+          repo = os.environ.get("GITHUB_REPOSITORY", "app").split("/")[-1]
+
+
+          def read(p):
+              try:
+                  return open(p, encoding="utf-8", errors="ignore").read()
+              except Exception:
+                  return ""
+
+
+          cands = [p for p in glob.glob("**/src/main/AndroidManifest.xml", recursive=True)
+                   if "/build/" not in "/" + p]
+          cands.sort(key=lambda p: (0 if "android.intent.action.MAIN" in read(p) else 1, p.count("/")))
+          name = ""
+          if cands:
+              m = cands[0]
+              mm = re.search(r'<application\b[^>]*?android:label\s*=\s*"([^"]*)"', read(m), re.S)
+              if mm:
+                  lab = mm.group(1).strip()
+                  if lab.startswith("@string/"):
+                      key = lab[8:]
+                      res = os.path.join(os.path.dirname(m), "res")
+                      files = sorted(glob.glob(os.path.join(res, "values", "strings.xml"))) + \
+                          sorted(glob.glob(os.path.join(res, "values-*", "strings.xml")))
+                      lab = ""
+                      for f in files:
+                          s = re.search(r'<string\s+name="%s"[^>]*>(.*?)</string>' % re.escape(key), read(f), re.S)
+                          if s:
+                              lab = html.unescape(s.group(1))
+                              break
+                  name = lab
+          name = name.replace("\\'", "'").replace('\\"', '"')
+          safe = re.sub(r"[^A-Za-z0-9._-]+", "-", name).strip("-.")
+          if len(re.sub(r"[^A-Za-z0-9]", "", safe)) < 2:
+              safe = re.sub(r"[^A-Za-z0-9._-]+", "-", repo).strip("-.") or "app"
+          print(safe)
+          PYEOF
+
+          APP_NAME=$(python3 /tmp/app_name.py)
+          mkdir -p release-dist
+          NEW_APK="release-dist/${APP_NAME}-${VERSION_NAME}.apk"
+          cp "$APK_PATH" "$NEW_APK"
+          echo "apk_path=$NEW_APK" >> "$GITHUB_OUTPUT"
+          echo "app_name=$APP_NAME" >> "$GITHUB_OUTPUT"
+          echo "ملی APK: $APK_PATH  →  نیا نام: $NEW_APK"
+
+      # APK پر اصل میں کس کلید کا دستخط لگا؟ دو مختلف بلڈز کے SHA-256 ملا کر دیکھیں —
+      # اگر برابر ہوں تو اپڈیٹ ٹھیک انسٹال ہوگی، ورنہ کلید بدل رہی ہے۔
+      - name: Show APK signing certificate
+        continue-on-error: true
+        run: |
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/apksigner | sort -V | tail -n 1)
+          "$APKSIGNER" verify --print-certs "${{ steps.locate_apk.outputs.apk_path }}" | grep -i "SHA-256"
 
       - name: Create GitHub Release & Upload APK
         uses: softprops/action-gh-release@v2
         with:
           tag_name: ${{ steps.version.outputs.version_name }}
-          name: "Build ${{ steps.version.outputs.version_name }} (debug)"
+          name: "${{ steps.locate_apk.outputs.app_name }} ${{ steps.version.outputs.version_name }}"
           files: ${{ steps.locate_apk.outputs.apk_path }}
           generate_release_notes: true
         env:
