@@ -278,6 +278,11 @@ class MainActivity : ComponentActivity() {
         }
 
         @JavascriptInterface
+        fun debug(msg: String) {
+            runOnUiThread { Toast.makeText(this@MainActivity, msg, Toast.LENGTH_LONG).show() }
+        }
+
+        @JavascriptInterface
         fun setColors(top: String, bottom: String) {
             val b = parseCssColor(bottom) ?: return
             val t = parseCssColor(top) ?: b
@@ -386,6 +391,8 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         webView?.onResume()
+        // ایپ بیک گراؤنڈ/شیئر/ڈاؤن لوڈ سے واپس آئے تو WebView کا سائز دوبارہ ناپ لیں
+        webView?.evaluateJavascript("window.__vhFixNow && window.__vhFixNow();", null)
     }
 
     override fun onDestroy() {
@@ -446,20 +453,89 @@ private const val VH_FIX = """
   window.__vhFixDone = true;
   var st = document.createElement('style');
   st.id = 'android-vh-fix';
-  st.textContent = '.full-overlay{height:var(--real-h,100%) !important;} .tutorial-card{height:calc(var(--vh1,6px) * 88) !important;}';
+  st.textContent = '.full-overlay{height:var(--real-h,100%) !important; min-height:50% !important;} .tutorial-card{height:calc(var(--vh1,6px) * 88) !important; min-height:320px !important;}';
   (document.head || document.documentElement).appendChild(st);
+
+  var lastGood = 0;
+  function measure(){
+    var a = window.innerHeight || 0;
+    var b = document.documentElement.clientHeight || 0;
+    var c = (window.visualViewport && window.visualViewport.height) || 0;
+    return Math.max(a, b, c);
+  }
   function fix(){
+    var h = measure();
+    // کی بورڈ بند ہوتے وقت یا لے آؤٹ بدلتے وقت چند لمحوں کے لیے اونچائی بہت چھوٹی/صفر آ سکتی ہے؛
+    // ایسی غلط ناپ کو نظر انداز کر کے پچھلی صحیح ناپ رکھیں، ورنہ پاپ اپ/رپورٹ ایک پٹی بن جاتے ہیں
+    if (h < 200) { if (!lastGood) return; h = lastGood; } else { lastGood = h; }
     var s = (document.documentElement.clientWidth || 320) / 320;
-    document.documentElement.style.setProperty('--real-h', (window.innerHeight / s) + 'px');
-    document.documentElement.style.setProperty('--vh1', (window.innerHeight / 100) + 'px');
+    document.documentElement.style.setProperty('--real-h', (h / s) + 'px');
+    document.documentElement.style.setProperty('--vh1', (h / 100) + 'px');
+  }
+  // سائز بدلنے کے فوراً بعد ناپ آخری حالت تک نہیں پہنچی ہوتی (کی بورڈ کا اینیمیشن چل رہا ہوتا ہے)،
+  // اس لیے کچھ دیر بعد دوبارہ ناپ لیں تاکہ آخری صحیح سائز لگ جائے
+  var timers = [];
+  function fixSoon(){
+    fix();
+    timers.forEach(clearTimeout);
+    timers = [100, 300, 600, 1000].map(function(ms){ return setTimeout(fix, ms); });
   }
   fix();
-  window.addEventListener('resize', fix);
-  window.addEventListener('orientationchange', fix);
-  document.addEventListener('DOMContentLoaded', fix);
-  window.addEventListener('load', fix);
+  window.__vhFixNow = fixSoon;
+  window.addEventListener('resize', fixSoon);
+  window.addEventListener('orientationchange', fixSoon);
+  if (window.visualViewport) window.visualViewport.addEventListener('resize', fixSoon);
+  document.addEventListener('DOMContentLoaded', function(){
+    fixSoon();
+    // جب بھی کوئی پاپ اپ/رپورٹ کھلے (class میں active لگے) تو اسی لمحے ناپ دوبارہ لیں
+    try {
+      var mo = new MutationObserver(fixSoon);
+      document.querySelectorAll('.full-overlay').forEach(function(el){
+        mo.observe(el, { attributes: true, attributeFilter: ['class'] });
+      });
+    } catch(e) {}
+  });
+  window.addEventListener('load', fixSoon);
   setTimeout(fix, 300);
   setTimeout(fix, 1200);
+
+  // ---- خود علاج: اگر کوئی پاپ اپ/گائیڈ کھلنے کے بعد بھی بہت چھوٹا (پٹی) رہ جائے تو اسی وقت درست کر دو ----
+  var lastToast = 0;
+  function heal(el){
+    try {
+      if (!el.classList.contains('active')) return;
+      var h = measure();
+      if (h < 200) h = lastGood || ((window.screen && window.screen.height) ? Math.round(window.screen.height * 0.9) : 600);
+      var s = (document.documentElement.clientWidth || 320) / 320;
+      var r = el.getBoundingClientRect();
+      var card = el.querySelector('.tutorial-card');
+      var cardH = card ? card.getBoundingClientRect().height : 999;
+      if (r.height < h * 0.6 || cardH < 200) {
+        document.documentElement.style.setProperty('--real-h', (h / s) + 'px');
+        document.documentElement.style.setProperty('--vh1', (h / 100) + 'px');
+        el.style.setProperty('height', (h / s) + 'px', 'important');
+        if (card) card.style.setProperty('height', Math.min(620, Math.round(h * 0.88)) + 'px', 'important');
+        var now = Date.now();
+        if (now - lastToast > 15000) {
+          lastToast = now;
+          try { AndroidApp.debug('VH heal: overlay=' + Math.round(r.height) + ' card=' + Math.round(cardH) + ' inner=' + window.innerHeight + ' client=' + document.documentElement.clientHeight + ' used=' + Math.round(h)); } catch(e) {}
+        }
+      }
+    } catch(e) {}
+  }
+  function watch(){
+    try {
+      var list = document.querySelectorAll('.full-overlay');
+      var mo2 = new MutationObserver(function(muts){
+        muts.forEach(function(m){
+          var el = m.target;
+          [50, 350, 900, 1800].forEach(function(ms){ setTimeout(function(){ heal(el); }, ms); });
+        });
+      });
+      list.forEach(function(el){ mo2.observe(el, { attributes: true, attributeFilter: ['class'] }); });
+    } catch(e) {}
+  }
+  if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', watch); else watch();
 })();
 """
 
